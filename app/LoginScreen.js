@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, KeyboardAvoidingView, Platform, ScrollView, Dimensions, Image, Animated, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
-import { Mail, Lock, CheckSquare, Square, Eye, EyeOff } from 'lucide-react-native';
+import { Mail, Lock, CheckSquare, Square, Eye, EyeOff, Fingerprint } from 'lucide-react-native';
+import * as LocalAuthentication from 'expo-local-authentication';
 
 import { AuthService } from '../services/auth.service';
 import { COLORS } from '../theme/colors';
@@ -25,13 +26,62 @@ export default function LoginScreen() {
     // Fade Animation
     const fadeAnim = useRef(new Animated.Value(0)).current;
 
+    // Biometric State
+    const [isBiometricSupported, setIsBiometricSupported] = useState(false);
+
     useEffect(() => {
         Animated.timing(fadeAnim, {
             toValue: 1,
             duration: 800,
             useNativeDriver: true,
         }).start();
+
+        checkBiometricAvailability();
     }, []);
+
+    const checkBiometricAvailability = async () => {
+        const compatible = await LocalAuthentication.hasHardwareAsync();
+        const enrolled = await LocalAuthentication.isEnrolledAsync();
+        const credentials = await AuthService.getBiometricCredentials();
+
+        if (compatible && enrolled && credentials) {
+            setIsBiometricSupported(true);
+            // Auto-prompt on load for seamless experience
+            handleBiometricLogin();
+        }
+    };
+
+    const handleBiometricLogin = async () => {
+        try {
+            const result = await LocalAuthentication.authenticateAsync({
+                promptMessage: 'Login with Biometrics',
+                disableDeviceFallback: false,
+            });
+
+            if (result.success) {
+                const credentials = await AuthService.getBiometricCredentials();
+                if (credentials) {
+                    setEmail(credentials.email);
+                    setPassword(credentials.password);
+                    setLoading(true);
+                    // Slight delay to show fields filled
+                    setTimeout(() => autoLogin(credentials.email, credentials.password), 500);
+                }
+            }
+        } catch (err) {
+            console.log(err);
+        }
+    };
+
+    const autoLogin = async (e, p) => {
+        try {
+            await AuthService.login(e, p, true);
+            navigation.replace('Dashboard');
+        } catch (error) {
+            setError("Biometric Login Failed. Please enter password.");
+            setLoading(false);
+        }
+    };
 
     const handleLogin = async () => {
         if (!email || !password) {
@@ -44,6 +94,10 @@ export default function LoginScreen() {
 
         try {
             await AuthService.login(email, password, rememberMe);
+            if (rememberMe) {
+                // If remember me is on, we also update biometric prefs
+                await AuthService.enableBiometric(email, password);
+            }
             navigation.replace('Dashboard');
         } catch (error) {
             console.error(error);
@@ -183,6 +237,19 @@ export default function LoginScreen() {
                                     )}
                                 </TouchableOpacity>
                             </View>
+
+                            {/* Biometric Button */}
+                            {isBiometricSupported && !loading && (
+                                <View className="items-center mt-2">
+                                    <TouchableOpacity
+                                        onPress={handleBiometricLogin}
+                                        className="bg-gray-100 p-4 rounded-full border border-gray-200"
+                                    >
+                                        <Fingerprint size={32} color={COLORS.primary} />
+                                    </TouchableOpacity>
+                                    <Text className="text-gray-400 text-xs mt-2 font-medium">Touch to Login</Text>
+                                </View>
+                            )}
                         </Animated.View>
                     </View>
 

@@ -1,14 +1,18 @@
 import React, { useEffect, useState, useMemo, useCallback, memo } from 'react';
-import { View, Text, FlatList, TouchableOpacity, RefreshControl, Alert, Modal, Image, Platform, ScrollView } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, RefreshControl, Alert, Modal, Platform, ScrollView, TextInput } from 'react-native';
+import { Image } from 'expo-image';
 import { useNavigation } from '@react-navigation/native';
 import { db } from '../lib/firebase';
 import { collection, query, where, getDocs, doc, deleteDoc, setDoc, onSnapshot } from 'firebase/firestore';
-import { ChevronLeft, Calendar as CalendarIcon, Trash2, Clock, Briefcase } from 'lucide-react-native';
+import { ChevronLeft, Calendar as CalendarIcon, Trash2, Clock, Briefcase, Search } from 'lucide-react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { getAllStudents } from '../lib/sanity';
 import { COLORS } from '../theme/colors';
 import FloatingScannerButton from '../components/FloatingScannerButton';
 import SkeletonCard from '../components/SkeletonCard';
+import { useAlert } from '../context/AlertContext';
+import { ALERT_TYPES } from '../components/CustomAlert';
+import { getLocalDateString } from '../lib/date.utils';
 
 // ----------------------------------------------------------------------
 // Optimized Item Component
@@ -29,12 +33,15 @@ const AttendanceItem = memo(({ item, onDelete, onMarkLeave }) => {
     const style = getStatusColor(item.status);
 
     return (
-        <View className={`bg-white p-4 mb-4 rounded-2xl border ${style.border} shadow-sm flex-row items-center`}>
+        <View
+            className={`bg-white p-4 mb-4 mx-6 rounded-2xl border ${style.border} flex-row items-center`}
+            style={{ elevation: 2 }}
+        >
             {/* Avatar / Leading */}
             <View className="mr-4">
                 <View className="h-12 w-12 rounded-full bg-gray-200 overflow-hidden border border-gray-100">
                     {item.photo?.asset?.url ? (
-                        <Image source={{ uri: item.photo.asset.url }} className="h-full w-full" />
+                        <Image source={item.photo.asset.url} className="h-full w-full" contentFit="cover" />
                     ) : (
                         <View className="h-full w-full justify-center items-center"><Text>👤</Text></View>
                     )}
@@ -100,10 +107,12 @@ export default function AttendanceListScreen() {
     const [allStudents, setAllStudents] = useState([]); // Sanity Data
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
+    const { showAlert } = useAlert();
 
     // Filtering
     const [selectedClass, setSelectedClass] = useState("All");
     const [classes, setClasses] = useState(["All"]);
+    const [search, setSearch] = useState('');
 
     // Date Picker State
     const [selectedDate, setSelectedDate] = useState(new Date());
@@ -136,7 +145,7 @@ export default function AttendanceListScreen() {
 
             } catch (error) {
                 console.error("Error fetching students:", error);
-                Alert.alert("Error", "Could not fetch student list");
+                showAlert({ title: "Error", message: "Could not fetch student list", type: ALERT_TYPES.ERROR });
             }
         };
 
@@ -148,7 +157,7 @@ export default function AttendanceListScreen() {
         if (allStudents.length === 0) return;
 
         setLoading(true);
-        const formattedDate = selectedDate.toISOString().split('T')[0];
+        const formattedDate = getLocalDateString(selectedDate);
 
         const q = query(
             collection(db, "daily_attendance"),
@@ -226,10 +235,11 @@ export default function AttendanceListScreen() {
     };
 
     const handleDelete = useCallback((student) => {
-        Alert.alert(
-            "Delete Attendance",
-            `Are you sure you want to remove attendance for ${student.fullName}?`,
-            [
+        showAlert({
+            title: "Delete Attendance",
+            message: `Are you sure you want to remove attendance for ${student.fullName}?`,
+            type: ALERT_TYPES.WARNING,
+            buttons: [
                 { text: "Cancel", style: "cancel" },
                 {
                     text: "Delete",
@@ -238,15 +248,15 @@ export default function AttendanceListScreen() {
                         try {
                             // Don't need manual fetch here anymore, onSnapshot will catch the delete!
                             await deleteDoc(doc(db, "daily_attendance", student.attendanceData.id));
-                            const formattedDate = selectedDate.toISOString().split('T')[0];
+                            const formattedDate = getLocalDateString(selectedDate);
                             await deleteDoc(doc(db, "attendance", String(student.grNumber), 'history', formattedDate));
                         } catch (err) {
-                            Alert.alert("Error", "Failed to delete");
+                            showAlert({ title: "Error", message: "Failed to delete", type: ALERT_TYPES.ERROR });
                         }
                     }
                 }
             ]
-        );
+        });
     }, [selectedDate]);
 
     const openLeaveModal = useCallback((student) => {
@@ -261,7 +271,7 @@ export default function AttendanceListScreen() {
         // Don't need loading state here, onSnapshot will update UI instantly
 
         try {
-            const formattedDate = selectedDate.toISOString().split('T')[0];
+            const formattedDate = getLocalDateString(selectedDate);
             const student = selectedStudentForLeave;
 
             const dailyRef = doc(db, 'daily_attendance', `${formattedDate}_${student.grNumber}`);
@@ -280,14 +290,30 @@ export default function AttendanceListScreen() {
             await setDoc(historyRef, leafData);
 
         } catch (error) {
-            Alert.alert("Error", error.message);
+            showAlert({ title: "Error", message: error.message, type: ALERT_TYPES.ERROR });
         }
     };
 
     const filteredList = useMemo(() => {
-        if (selectedClass === "All") return fullData;
-        return fullData.filter(item => item.admissionFor === selectedClass);
-    }, [selectedClass, fullData]);
+        let result = fullData;
+
+        // Class Filter
+        if (selectedClass !== "All") {
+            result = result.filter(item => item.admissionFor === selectedClass);
+        }
+
+        // Search Filter
+        if (search) {
+            const lowerSearch = search.toLowerCase();
+            result = result.filter(s =>
+                (s.fullName && s.fullName.toLowerCase().includes(lowerSearch)) ||
+                (s.grNumber && String(s.grNumber).toLowerCase().includes(lowerSearch)) ||
+                (s.rollNumber && String(s.rollNumber).toLowerCase().includes(lowerSearch))
+            );
+        }
+
+        return result;
+    }, [selectedClass, fullData, search]);
 
     const renderSkeleton = () => (
         <View className="px-6 pt-4">
@@ -314,47 +340,7 @@ export default function AttendanceListScreen() {
     return (
         <View className="flex-1 bg-gray-50">
             {/* Header: Improved Alignment */}
-            <View className="pt-14 px-6 pb-4 bg-white rounded-b-3xl shadow-sm z-10">
-                <View className="flex-row items-center mb-2">
-                    {/* Back Button */}
-                    <TouchableOpacity
-                        onPress={() => navigation.goBack()}
-                        className="mr-4 bg-gray-50 p-2 rounded-full border border-gray-100"
-                    >
-                        <ChevronLeft color="#374151" size={24} />
-                    </TouchableOpacity>
-
-                    {/* Column: Title & Date (Aligned Vertically) */}
-                    <View>
-                        <Text className="text-2xl font-bold text-gray-800 leading-tight">Attendance</Text>
-
-                        <TouchableOpacity
-                            onPress={() => setShowDatePicker(true)}
-                            className="flex-row items-center mt-1"
-                        >
-                            <CalendarIcon size={14} color="#6B7280" style={{ marginRight: 6 }} />
-                            <Text className="text-gray-500 font-medium text-sm">
-                                {selectedDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-
-                {/* Filter Scroll */}
-                {!loading && (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mt-2 text-red-500">
-                        {classes.map((cls, index) => (
-                            <TouchableOpacity
-                                key={index}
-                                onPress={() => setSelectedClass(cls)}
-                                className={`mr-3 px-4 py-2 rounded-xl border ${selectedClass === cls ? 'bg-primary border-transparent' : 'bg-white border-gray-200'}`}
-                            >
-                                <Text className={`font-semibold ${selectedClass === cls ? 'text-white' : 'text-gray-600'}`}>{cls === 'All' ? 'All Classes' : `Class ${cls}`}</Text>
-                            </TouchableOpacity>
-                        ))}
-                    </ScrollView>
-                )}
-            </View>
+            {/* Filter Scroll moved into Header Component below */}
 
             {(loading && fullData.length === 0) ? (
                 renderSkeleton()
@@ -362,14 +348,71 @@ export default function AttendanceListScreen() {
                 <FlatList
                     data={filteredList}
                     keyExtractor={item => String(item.grNumber)}
-                    contentContainerStyle={{ padding: 24, paddingBottom: 100 }}
+                    contentContainerStyle={{ paddingBottom: 100 }}
                     refreshControl={
-                        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} tintColor={COLORS.primary} />
+                        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} tintColor={COLORS.primary} progressViewOffset={10} />
                     }
-                    renderItem={renderItem}
-                    initialNumToRender={6}
-                    maxToRenderPerBatch={4}
-                    windowSize={3}
+                    ListHeaderComponent={
+                        <View className="pt-14 px-6 pb-4 bg-white rounded-b-3xl shadow-sm z-10 mb-6">
+                            <View className="flex-row items-center mb-2">
+                                {/* Back Button */}
+                                <TouchableOpacity
+                                    onPress={() => navigation.goBack()}
+                                    className="mr-4 bg-gray-50 p-2 rounded-full border border-gray-100"
+                                >
+                                    <ChevronLeft color="#374151" size={24} />
+                                </TouchableOpacity>
+
+                                {/* Column: Title & Date (Aligned Vertically) */}
+                                <View>
+                                    <Text className="text-2xl font-bold text-gray-800 leading-tight">Attendance</Text>
+
+                                    <TouchableOpacity
+                                        onPress={() => setShowDatePicker(true)}
+                                        className="flex-row items-center mt-1"
+                                    >
+                                        <CalendarIcon size={14} color="#6B7280" style={{ marginRight: 6 }} />
+                                        <Text className="text-gray-500 font-medium text-sm">
+                                            {selectedDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </View>
+
+                            <View className="flex-row items-center bg-gray-50 p-3 rounded-2xl border border-gray-200 mb-2 mt-2">
+                                <Search color={COLORS.gray} size={20} style={{ marginRight: 10 }} />
+                                <TextInput
+                                    placeholder="Search student..."
+                                    className="flex-1 text-gray-700 font-medium text-base"
+                                    placeholderTextColor="#9ca3af"
+                                    value={search}
+                                    onChangeText={setSearch}
+                                    style={{ paddingVertical: 0 }}
+                                />
+                            </View>
+
+                            {/* Filter Scroll */}
+                            {!loading && (
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mt-2 text-red-500">
+                                    {classes.map((cls, index) => (
+                                        <TouchableOpacity
+                                            key={index}
+                                            onPress={() => setSelectedClass(cls)}
+                                            className={`mr-3 px-4 py-2 rounded-xl border ${selectedClass === cls ? 'bg-primary border-transparent' : 'bg-white border-gray-200'}`}
+                                        >
+                                            <Text className={`font-semibold ${selectedClass === cls ? 'text-white' : 'text-gray-600'}`}>{cls === 'All' ? 'All Classes' : `Class ${cls}`}</Text>
+                                        </TouchableOpacity>
+                                    ))}
+                                </ScrollView>
+                            )}
+                        </View>
+                    }
+                    renderItem={({ item }) => (
+                        <AttendanceItem item={item} onDelete={handleDelete} onMarkLeave={openLeaveModal} />
+                    )}
+                    initialNumToRender={8}
+                    maxToRenderPerBatch={5}
+                    windowSize={5}
                     updateCellsBatchingPeriod={50}
                     removeClippedSubviews={true}
                     getItemLayout={getItemLayout}

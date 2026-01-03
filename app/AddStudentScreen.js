@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView } from 'react-native';
+import { useAlert } from '../context/AlertContext';
+import { ALERT_TYPES } from '../components/CustomAlert';
 import { useNavigation } from '@react-navigation/native';
 import QRCode from 'react-native-qrcode-svg';
 import { db } from '../lib/firebase';
@@ -12,10 +14,11 @@ export default function AddStudentScreen() {
     const [studentClass, setStudentClass] = useState('');
     const [generatedQR, setGeneratedQR] = useState(null);
     const [loading, setLoading] = useState(false);
+    const { showAlert } = useAlert();
 
     const handleSave = async () => {
         if (!name || !grNumber || !studentClass) {
-            Alert.alert("Error", "Please fill all fields");
+            showAlert({ title: "Error", message: "Please fill all fields", type: ALERT_TYPES.ERROR });
             return;
         }
 
@@ -23,17 +26,17 @@ export default function AddStudentScreen() {
         try {
             // 1. Add to Firestore
             await addDoc(collection(db, "students"), {
-                name,
-                gr_number: grNumber,
-                class: studentClass,
+                fullName: name,
+                grNumber: grNumber,
+                admissionFor: studentClass,
                 created_at: serverTimestamp()
             });
 
             // 2. Generate QR Value
             setGeneratedQR(grNumber);
-            Alert.alert("Success", "Student Added Successfully!");
+            showAlert({ title: "Success", message: "Student Added Successfully!", type: ALERT_TYPES.SUCCESS });
         } catch (error) {
-            Alert.alert("Error", error.message);
+            showAlert({ title: "Error", message: error.message, type: ALERT_TYPES.ERROR });
         } finally {
             setLoading(false);
         }

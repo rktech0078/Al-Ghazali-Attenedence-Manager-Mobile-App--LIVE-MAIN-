@@ -1,7 +1,8 @@
-import React, { useEffect, useState, useCallback, memo } from 'react';
-import { View, Text, FlatList, TouchableOpacity, TextInput, Image, RefreshControl, ScrollView } from 'react-native';
+import React, { useEffect, useState, useCallback, memo, useMemo } from 'react';
+import { View, Text, FlatList, TouchableOpacity, TextInput, RefreshControl, ScrollView, InteractionManager } from 'react-native';
+import { Image } from 'expo-image';
 import { useNavigation } from '@react-navigation/native';
-import { getAllStudents } from '../lib/sanity';
+import { StudentService } from '../services/student.service';
 import { ChevronLeft, Search } from 'lucide-react-native';
 import { COLORS } from '../theme/colors';
 import FloatingScannerButton from '../components/FloatingScannerButton';
@@ -15,15 +16,16 @@ const StudentItem = memo(({ item, onPress }) => {
         <TouchableOpacity
             onPress={() => onPress(item)}
             activeOpacity={0.7}
-            className="bg-white p-4 mb-4 rounded-2xl border border-gray-100 shadow-sm flex-row items-center active:bg-gray-50"
+            className="bg-white p-4 mb-4 mx-6 rounded-2xl border border-gray-100 flex-row items-center active:bg-gray-50"
+            style={{ elevation: 2 }}
         >
             {/* Student Image */}
             <View className="h-14 w-14 rounded-full bg-gray-200 mr-4 overflow-hidden border border-gray-100">
                 {item.photo && item.photo.asset && item.photo.asset.url ? (
                     <Image
-                        source={{ uri: item.photo.asset.url }}
+                        source={item.photo.asset.url}
                         style={{ width: '100%', height: '100%' }}
-                        resizeMode="cover"
+                        contentFit="cover"
                     />
                 ) : (
                     <View className="h-full w-full justify-center items-center">
@@ -57,7 +59,6 @@ const StudentItem = memo(({ item, onPress }) => {
 export default function StudentListScreen() {
     const navigation = useNavigation();
     const [students, setStudents] = useState([]);
-    const [filteredStudents, setFilteredStudents] = useState([]);
     const [search, setSearch] = useState('');
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
@@ -68,34 +69,22 @@ export default function StudentListScreen() {
 
     const fetchStudents = async () => {
         try {
-            const data = await getAllStudents();
-            const uniqueStudents = [];
-            const seenIds = new Set();
-            const classSet = new Set(["All"]);
+            const data = await StudentService.fetchAll();
+            if (Array.isArray(data)) {
+                setStudents(data);
 
-            // Ensure data is array
-            const studentArray = Array.isArray(data) ? data : [];
+                // Extract unique classes
+                const classSet = new Set(["All"]);
+                data.forEach(s => {
+                    if (s.admissionFor) classSet.add(s.admissionFor);
+                });
 
-            for (const student of studentArray) {
-                // Use GR Number as fallback ID if _id missing, or just skip
-                const id = student._id || student.grNumber;
-                if (id && !seenIds.has(id)) {
-                    seenIds.add(id);
-                    uniqueStudents.push(student);
-                    if (student.admissionFor) classSet.add(student.admissionFor);
-                }
+                setClasses(Array.from(classSet).sort((a, b) => {
+                    if (a === 'All') return -1;
+                    if (b === 'All') return 1;
+                    return a.localeCompare(b, undefined, { numeric: true });
+                }));
             }
-
-            // Sort Classes
-            const sortedClasses = Array.from(classSet).sort((a, b) => {
-                if (a === 'All') return -1;
-                if (b === 'All') return 1;
-                return a.localeCompare(b, undefined, { numeric: true });
-            });
-
-            setClasses(sortedClasses);
-            setStudents(uniqueStudents);
-            applyFilters(uniqueStudents, search, selectedClass);
         } catch (error) {
             console.error("Error fetching students list:", error);
         } finally {
@@ -105,7 +94,9 @@ export default function StudentListScreen() {
     };
 
     useEffect(() => {
-        fetchStudents();
+        InteractionManager.runAfterInteractions(() => {
+            fetchStudents();
+        });
     }, []);
 
     const onRefresh = () => {
@@ -113,17 +104,18 @@ export default function StudentListScreen() {
         fetchStudents();
     };
 
-    const applyFilters = (list, searchText, classFilter) => {
-        let result = list;
+    // Memoized Filter Logic - Extremely Fast
+    const filteredStudents = useMemo(() => {
+        let result = students;
 
         // Class Filter
-        if (classFilter !== "All") {
-            result = result.filter(s => s.admissionFor === classFilter);
+        if (selectedClass !== "All") {
+            result = result.filter(s => s.admissionFor === selectedClass);
         }
 
         // Search Filter
-        if (searchText) {
-            const lowerSearch = searchText.toLowerCase();
+        if (search) {
+            const lowerSearch = search.toLowerCase();
             result = result.filter(s =>
                 (s.fullName && s.fullName.toLowerCase().includes(lowerSearch)) ||
                 (s.grNumber && String(s.grNumber).toLowerCase().includes(lowerSearch)) ||
@@ -132,23 +124,19 @@ export default function StudentListScreen() {
         }
 
         // Sort by Roll Number
-        result.sort((a, b) => {
+        return result.sort((a, b) => {
             const rollA = parseInt(a.rollNumber) || 0;
             const rollB = parseInt(b.rollNumber) || 0;
             return rollA - rollB;
         });
-
-        setFilteredStudents(result);
-    };
+    }, [students, search, selectedClass]);
 
     const handleSearch = (text) => {
         setSearch(text);
-        applyFilters(students, text, selectedClass);
     };
 
     const handleClassFilter = (cls) => {
         setSelectedClass(cls);
-        applyFilters(students, search, cls);
     };
 
     const renderSkeleton = () => (
@@ -174,62 +162,68 @@ export default function StudentListScreen() {
 
     return (
         <View className="flex-1 bg-gray-50">
-            <View className="pt-14 px-6 pb-4 bg-white rounded-b-3xl shadow-sm z-10">
-                <View className="flex-row items-center mb-6">
-                    <TouchableOpacity onPress={() => navigation.goBack()} className="mr-4 bg-gray-50 p-2 rounded-full border border-gray-100">
-                        <ChevronLeft color="#374151" size={24} />
-                    </TouchableOpacity>
-                    <Text className="text-2xl font-bold text-gray-800">Students Directory</Text>
-                </View>
-
-                {/* Search Bar */}
-                <View className="flex-row items-center bg-gray-50 p-3 rounded-2xl border border-gray-200 mb-4">
-                    <Search color={COLORS.gray} size={20} style={{ marginRight: 10 }} />
-                    <TextInput
-                        placeholder="Search by name, roll or GR..."
-                        className="flex-1 text-gray-700 font-medium text-base h-full"
-                        placeholderTextColor={COLORS.textLight}
-                        value={search}
-                        onChangeText={handleSearch}
-                        style={{ paddingVertical: 0 }} // Fix Android text clipping
-                    />
-                </View>
-
-                {/* Class Filters */}
-                {!loading && (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} className="pb-1">
-                        {classes.map((cls, index) => (
-                            <TouchableOpacity
-                                key={index}
-                                onPress={() => handleClassFilter(cls)}
-                                className={`mr-2 px-4 py-2 rounded-xl border ${selectedClass === cls ? 'bg-emerald-600 border-emerald-600' : 'bg-gray-50 border-gray-200'}`}
-                            >
-                                <Text className={`font-semibold text-xs ${selectedClass === cls ? 'text-white' : 'text-gray-600'}`}>{cls === 'All' ? 'All Classes' : `Class ${cls}`}</Text>
-                            </TouchableOpacity>
-                        ))}
-                    </ScrollView>
-                )}
-            </View>
-
             {loading ? (
                 renderSkeleton()
             ) : (
                 <FlatList
                     data={filteredStudents}
                     keyExtractor={item => item._id || String(item.grNumber)}
-                    contentContainerStyle={{ padding: 24, paddingBottom: 100 }}
+                    contentContainerStyle={{ paddingBottom: 100 }}
                     showsVerticalScrollIndicator={false}
                     refreshControl={
-                        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} tintColor={COLORS.primary} />
+                        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} tintColor={COLORS.primary} progressViewOffset={10} />
                     }
-                    renderItem={renderItem}
-                    initialNumToRender={10}
-                    maxToRenderPerBatch={10}
+                    ListHeaderComponent={
+                        <View className="pt-14 px-6 pb-4 bg-white rounded-b-3xl shadow-sm z-10 mb-6">
+                            <View className="flex-row items-center mb-6">
+                                <TouchableOpacity onPress={() => navigation.goBack()} className="mr-4 bg-gray-50 p-2 rounded-full border border-gray-100">
+                                    <ChevronLeft color="#374151" size={24} />
+                                </TouchableOpacity>
+                                <Text className="text-2xl font-bold text-gray-800">Students Directory</Text>
+                            </View>
+
+                            {/* Search Bar */}
+                            <View className="flex-row items-center bg-gray-50 p-3 rounded-2xl border border-gray-200 mb-4">
+                                <Search color={COLORS.gray} size={20} style={{ marginRight: 10 }} />
+                                <TextInput
+                                    placeholder="Search by name, roll or GR..."
+                                    className="flex-1 text-gray-700 font-medium text-base h-full"
+                                    placeholderTextColor={COLORS.textLight}
+                                    value={search}
+                                    onChangeText={handleSearch}
+                                    style={{ paddingVertical: 0 }} // Fix Android text clipping
+                                />
+                            </View>
+
+                            {/* Class Filters */}
+                            {!loading && (
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} className="pb-1">
+                                    {classes.map((cls, index) => (
+                                        <TouchableOpacity
+                                            key={index}
+                                            onPress={() => handleClassFilter(cls)}
+                                            className={`mr-2 px-4 py-2 rounded-xl border ${selectedClass === cls ? 'bg-emerald-600 border-emerald-600' : 'bg-gray-50 border-gray-200'}`}
+                                        >
+                                            <Text className={`font-semibold text-xs ${selectedClass === cls ? 'text-white' : 'text-gray-600'}`}>{cls === 'All' ? 'All Classes' : `Class ${cls}`}</Text>
+                                        </TouchableOpacity>
+                                    ))}
+                                </ScrollView>
+                            )}
+                        </View>
+                    }
+                    renderItem={({ item }) => (
+                        <StudentItem
+                            item={item}
+                            onPress={(student) => navigation.navigate('StudentDetail', { student })}
+                        />
+                    )}
+                    initialNumToRender={8}
+                    maxToRenderPerBatch={5}
                     windowSize={5}
                     removeClippedSubviews={true}
                     getItemLayout={(data, index) => ({
-                        length: 88,
-                        offset: 88 * index,
+                        length: 100, // Adjusted for margin/padding
+                        offset: 100 * index,
                         index,
                     })}
                     ListEmptyComponent={() => (

@@ -1,17 +1,21 @@
-import React, { useState, useEffect } from "react";
-import { Text, View, StyleSheet, TouchableOpacity, Alert, Dimensions, Modal, TextInput, ActivityIndicator, Vibration } from "react-native";
+import React, { useState, useEffect, useRef } from "react";
+import { Text, View, StyleSheet, TouchableOpacity, Alert, Dimensions, Modal, TextInput, ActivityIndicator, Vibration, Animated, InteractionManager, AppState } from "react-native";
 import { CameraView, Camera } from "expo-camera";
 import { useNavigation, useIsFocused } from '@react-navigation/native';
-import { X, Zap, ZapOff, Keyboard } from 'lucide-react-native';
+import { X, Zap, ZapOff, Keyboard, CheckCircle, AlertTriangle, XCircle } from 'lucide-react-native';
 import { useAudioPlayer } from 'expo-audio';
+import { useAlert } from '../context/AlertContext';
+import { ALERT_TYPES } from '../components/CustomAlert';
 
 import { db } from '../lib/firebase';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { COLORS } from '../theme/colors';
+import { getStudentFromCache, isOnline, queueAttendance } from '../lib/offline';
+import { getLocalDateString } from '../lib/date.utils';
 
 const { width } = Dimensions.get('window');
 const SCAN_SIZE = 250;
-const SUCCESS_SOUND_URL = 'https://actions.google.com/sounds/v1/alarms/beep_short.ogg';
+const SUCCESS_SOUND = require('../assets/sounds/beep_short.ogg');
 
 export default function ScannerScreen() {
     const navigation = useNavigation();
@@ -23,39 +27,83 @@ export default function ScannerScreen() {
     const [processing, setProcessing] = useState(false);
     const [manualModalVisible, setManualModalVisible] = useState(false);
     const [manualGr, setManualGr] = useState('');
+    const { showAlert } = useAlert();
 
-    const player = useAudioPlayer(SUCCESS_SOUND_URL);
+    // Continuous Mode State
+    const [sessionCount, setSessionCount] = useState(0);
+    const [scanResult, setScanResult] = useState(null); // { name, status, color, message }
+    const slideAnim = useRef(new Animated.Value(-150)).current;
+
+    const player = useAudioPlayer(SUCCESS_SOUND);
+
+    const [appActive, setAppActive] = useState(true);
+    const lastScanTime = useRef(0);
+
+    // App State Listener (Pause Camera in Background)
+    useEffect(() => {
+        const subscription = AppState.addEventListener('change', nextAppState => {
+            setAppActive(nextAppState === 'active');
+        });
+        return () => subscription.remove();
+    }, []);
 
     useEffect(() => {
         if (isFocused) {
             setScanned(false);
             setProcessing(false);
             setZoom(0);
+            lastScanTime.current = 0;
         }
     }, [isFocused]);
 
     useEffect(() => {
-        (async () => {
+        InteractionManager.runAfterInteractions(async () => {
             const { status } = await Camera.requestCameraPermissionsAsync();
             setHasPermission(status === "granted");
-        })();
+        });
     }, []);
+
+    const showScanFeedback = (result) => {
+        setScanResult(result);
+
+        // Slide Down Effect
+        Animated.spring(slideAnim, {
+            toValue: 50, // Top margin
+            useNativeDriver: true,
+            friction: 5
+        }).start();
+
+        // Auto Hide & Reset after 2 seconds
+        setTimeout(() => {
+            Animated.timing(slideAnim, {
+                toValue: -150,
+                duration: 300,
+                useNativeDriver: true
+            }).start(() => setScanResult(null));
+
+            // Reset Scanner (Continuous Mode)
+            setScanned(false);
+        }, 2000);
+    };
 
     const processGrNumber = async (grNumber) => {
         setProcessing(true);
         try {
-            const { getStudentFromCache, isOnline, queueAttendance } = require('../lib/offline');
+            // Offline logic imported at top-level
             const student = await getStudentFromCache(grNumber);
 
             if (!student) {
                 Vibration.vibrate(400);
-                Alert.alert("Not Found", `GR ${grNumber} not in cache.`, [
-                    { text: "OK", onPress: resetScan }
-                ]);
+                showScanFeedback({
+                    status: 'error',
+                    title: 'Not Found',
+                    message: `GR ${grNumber} missing`,
+                    color: '#EF4444'
+                });
                 return;
             }
 
-            const today = new Date().toISOString().split('T')[0];
+            const today = getLocalDateString();
             const timestamp = Date.now();
             const record = {
                 grNumber,
@@ -67,19 +115,33 @@ export default function ScannerScreen() {
                 timestamp
             };
 
-            const online = await isOnline();
+            // Timeout wrapper for network check to prevent hanging
+            const onlinePromise = isOnline();
+            const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(false), 3000)); // Assume offline after 3s
+            const online = await Promise.race([onlinePromise, timeoutPromise]);
 
             if (!online) {
                 await queueAttendance(record);
                 Vibration.vibrate(100);
-                Alert.alert("Saved Offline", `${student.fullName} saved locally.`, [{ text: "OK", onPress: resetScan }]);
+                setSessionCount(prev => prev + 1);
+                showScanFeedback({
+                    status: 'success',
+                    title: 'Saved Offline',
+                    message: student.fullName,
+                    color: '#F59E0B' // Amber for offline
+                });
             } else {
                 const studentRef = doc(db, 'attendance', String(grNumber), 'history', today);
                 const snapshot = await getDoc(studentRef);
 
                 if (snapshot.exists()) {
-                    Vibration.vibrate([0, 100, 50, 100]);
-                    Alert.alert("Already Marked", `${student.fullName} already present.`, [{ text: "OK", onPress: resetScan }]);
+                    Vibration.vibrate([0, 50, 50, 50]); // Short double vibe
+                    showScanFeedback({
+                        status: 'warning',
+                        title: 'Already Marked',
+                        message: student.fullName,
+                        color: '#3B82F6' // Blue for info
+                    });
                     return;
                 }
 
@@ -88,14 +150,25 @@ export default function ScannerScreen() {
 
                 Vibration.vibrate(100);
                 player.play();
-                Alert.alert("Success", `${student.fullName} marked!`, [
-                    { text: "Next", onPress: resetScan },
-                    { text: "Dashboard", onPress: () => { resetScan(); navigation.navigate('Dashboard'); } }
-                ]);
+                setSessionCount(prev => prev + 1);
+
+                showScanFeedback({
+                    status: 'success',
+                    title: 'Marked Present',
+                    message: student.fullName,
+                    color: '#10B981' // Green
+                });
             }
         } catch (error) {
             Vibration.vibrate(400);
-            Alert.alert("Error", error.message, [{ text: "OK", onPress: resetScan }]);
+            showScanFeedback({
+                status: 'error',
+                title: 'Error',
+                message: "Scan Failed",
+                color: '#EF4444'
+            });
+        } finally {
+            setProcessing(false);
         }
     };
 
@@ -106,11 +179,17 @@ export default function ScannerScreen() {
     };
 
     const handleBarCodeScanned = async ({ data }) => {
+        const now = Date.now();
+        if (now - lastScanTime.current < 2000) return; // Throttle: 2 seconds
+
         if (processing || scanned) return;
+
+        lastScanTime.current = now;
         setScanned(true);
         const match = data.match(/GR\s*N?O?\.?\s*[:\-\s]?\s*(\d+)/i);
         if (!match) {
-            Alert.alert("Parse Error", "GR No not found.", [{ text: "Retry", onPress: resetScan }]);
+            // Only show alert if enough time has passed to avoid spamming
+            showAlert({ title: "Parse Error", message: "GR No not found.", type: ALERT_TYPES.ERROR, buttons: [{ text: "Retry", onPress: resetScan }] });
             return;
         }
         await processGrNumber(match[1]);
@@ -130,7 +209,7 @@ export default function ScannerScreen() {
         <View style={styles.container}>
             {/* Camera */}
             {/* Camera - Only render when focused to prevent freezing */}
-            {isFocused && (
+            {isFocused && appActive && hasPermission && (
                 <CameraView
                     style={StyleSheet.absoluteFill}
                     enableTorch={torch}
@@ -161,15 +240,41 @@ export default function ScannerScreen() {
                 <View style={styles.dimArea} />
             </View>
 
-            {/* Top Buttons */}
-            <View style={styles.topBar}>
+            {/* Top Buttons - Moved zIndex up */}
+            <View style={[styles.topBar, { zIndex: 20 }]}>
                 <TouchableOpacity onPress={() => navigation.goBack()} style={styles.btn}>
                     <X color="white" size={26} />
                 </TouchableOpacity>
+
+                {/* Session Counter */}
+                <View style={styles.counterPill}>
+                    <Text style={styles.counterLabel}>Session</Text>
+                    <Text style={styles.counterValue}>{sessionCount}</Text>
+                </View>
+
                 <TouchableOpacity onPress={() => setTorch(t => !t)} style={[styles.btn, torch && { backgroundColor: '#facc15' }]}>
                     {torch ? <Zap color="black" size={22} /> : <ZapOff color="white" size={22} />}
                 </TouchableOpacity>
             </View>
+
+            {/* Custom Top Toast Notification */}
+            <Animated.View
+                style={[
+                    styles.toastContainer,
+                    { transform: [{ translateY: slideAnim }] },
+                    scanResult?.color && { borderLeftColor: scanResult.color }
+                ]}
+            >
+                <View style={[styles.toastIcon, { backgroundColor: scanResult ? scanResult.color + '20' : 'transparent' }]}>
+                    {scanResult?.status === 'success' && <CheckCircle size={24} color={scanResult.color} />}
+                    {scanResult?.status === 'error' && <XCircle size={24} color={scanResult.color} />}
+                    {scanResult?.status === 'warning' && <AlertTriangle size={24} color={scanResult.color} />}
+                </View>
+                <View style={{ flex: 1 }}>
+                    <Text style={styles.toastTitle}>{scanResult?.title}</Text>
+                    <Text style={styles.toastMessage}>{scanResult?.message}</Text>
+                </View>
+            </Animated.View>
 
             {/* Bottom Controls */}
             <View style={styles.bottomBar}>
@@ -233,10 +338,36 @@ const styles = StyleSheet.create({
     scanBox: { width: SCAN_SIZE, height: SCAN_SIZE, borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
     cornerBase: { position: 'absolute', width: 28, height: 28, borderColor: COLORS.primary },
 
-    topBar: { position: 'absolute', top: 50, left: 20, right: 20, flexDirection: 'row', justifyContent: 'space-between' },
+    topBar: { position: 'absolute', top: 50, left: 20, right: 20, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     btn: { width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center' },
 
-    bottomBar: { position: 'absolute', bottom: 40, left: 0, right: 0, alignItems: 'center' },
+    counterPill: { backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
+    counterLabel: { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginRight: 6, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
+    counterValue: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
+
+    toastContainer: {
+        position: 'absolute',
+        top: 0,
+        left: 20,
+        right: 20,
+        backgroundColor: 'white',
+        borderRadius: 16,
+        padding: 16,
+        flexDirection: 'row',
+        alignItems: 'center',
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.15,
+        shadowRadius: 12,
+        elevation: 10,
+        zIndex: 100,
+        borderLeftWidth: 5,
+    },
+    toastIcon: { width: 40, height: 40, borderRadius: 20, justifyContent: 'center', alignItems: 'center', marginRight: 12 },
+    toastTitle: { fontWeight: 'bold', fontSize: 16, color: '#1F2937' },
+    toastMessage: { color: '#6B7280', fontSize: 14, marginTop: 2 },
+
+    bottomBar: { position: 'absolute', bottom: 60, left: 0, right: 0, alignItems: 'center' },
     hint: { color: 'rgba(255,255,255,0.7)', fontSize: 14, marginBottom: 16 },
     zoomRow: { flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 24, padding: 4, marginBottom: 20 },
     zoomBtn: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 18 },

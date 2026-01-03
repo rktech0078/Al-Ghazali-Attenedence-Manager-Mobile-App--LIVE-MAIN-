@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Image, Dimensions, ActivityIndicator, FlatList, Platform, UIManager, RefreshControl, Animated } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Dimensions, ActivityIndicator, FlatList, Platform, UIManager, RefreshControl, Animated } from 'react-native';
+import { Image } from 'expo-image';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { ChevronLeft, Phone, MapPin, Calendar, Hash, User, School, Clock, CheckCircle2, XCircle, AlertCircle } from 'lucide-react-native';
 import { AttendanceService } from '../services/attendance.service';
@@ -171,80 +172,82 @@ export default function StudentDetailScreen() {
 
     return (
         <View className="flex-1 bg-white">
-            {/* Header Image Background */}
-            <View className="h-48 bg-emerald-700 relative overflow-hidden">
-                <View className="absolute -bottom-24 -right-10 w-64 h-64 bg-emerald-500 rounded-full opacity-30" />
-                <View className="absolute top-10 -left-10 w-40 h-40 bg-emerald-400 rounded-full opacity-20" />
+            {/* Main Scroll Container */}
+            <ScrollView
+                className="flex-1"
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ paddingBottom: 40 }}
+                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+            >
+                {/* Header Image Background */}
+                <View className="h-48 bg-emerald-700 relative overflow-hidden">
+                    <View className="absolute -bottom-24 -right-10 w-64 h-64 bg-emerald-500 rounded-full opacity-30" />
+                    <View className="absolute top-10 -left-10 w-40 h-40 bg-emerald-400 rounded-full opacity-20" />
 
-                {/* Navbar */}
-                <View className="flex-row items-center pt-12 px-6 z-10">
+                    {/* Navbar */}
+                    <View className="flex-row items-center pt-12 px-6 z-10">
+                        <TouchableOpacity
+                            onPress={() => navigation.goBack()}
+                            className="bg-white/20 p-2 rounded-full backdrop-blur-md"
+                        >
+                            <ChevronLeft color="white" size={24} />
+                        </TouchableOpacity>
+                    </View>
+                </View>
+
+                {/* Profile Info Card (Overlapping) */}
+                <View className="px-6 -mt-[90px] mb-4">
+                    <View className="bg-white rounded-3xl p-6 shadow-xl shadow-gray-200 items-center">
+                        <View className="w-28 h-28 rounded-full bg-gray-100 p-1 mb-3 border-4 border-white shadow-sm -mt-20">
+                            {student.photo?.asset?.url ? (
+                                <Image
+                                    source={student.photo.asset.url}
+                                    className="w-full h-full rounded-full"
+                                    contentFit="cover"
+                                    transition={500}
+                                />
+                            ) : (
+                                <View className="w-full h-full rounded-full bg-gray-200 items-center justify-center">
+                                    <User size={40} color={COLORS.gray} />
+                                </View>
+                            )}
+                        </View>
+
+                        <Text className="text-2xl font-bold text-gray-900 text-center">{student.fullName}</Text>
+
+                        <View className="flex-row mt-2 space-x-2">
+                            <View className="px-3 py-1 bg-emerald-50 rounded-lg flex-row items-center">
+                                <Hash size={12} color={COLORS.primary} className="mr-1" />
+                                <Text className="text-emerald-700 text-xs font-bold">GR: {student.grNumber}</Text>
+                            </View>
+                            <View className="px-3 py-1 bg-blue-50 rounded-lg flex-row items-center">
+                                <School size={12} color="#3B82F6" className="mr-1" />
+                                <Text className="text-blue-700 text-xs font-bold">{student.admissionFor}</Text>
+                            </View>
+                        </View>
+                    </View>
+                </View>
+
+                {/* Custom Tabs */}
+                <View className="flex-row px-6 mb-4 z-0">
                     <TouchableOpacity
-                        onPress={() => navigation.goBack()}
-                        className="bg-white/20 p-2 rounded-full backdrop-blur-md"
+                        onPress={() => changeTab('profile')}
+                        className={`flex-1 pb-3 border-b-2 items-center ${activeTab === 'profile' ? 'border-emerald-600' : 'border-gray-100'}`}
                     >
-                        <ChevronLeft color="white" size={24} />
+                        <Text className={`${activeTab === 'profile' ? 'text-emerald-700 font-bold' : 'text-gray-400 font-medium'}`}>Profile Details</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        onPress={() => changeTab('history')}
+                        className={`flex-1 pb-3 border-b-2 items-center ${activeTab === 'history' ? 'border-emerald-600' : 'border-gray-100'}`}
+                    >
+                        <Text className={`${activeTab === 'history' ? 'text-emerald-700 font-bold' : 'text-gray-400 font-medium'}`}>Attendance History</Text>
                     </TouchableOpacity>
                 </View>
-            </View>
 
-            {/* Profile Info Card (Overlapping) */}
-            <View className="px-6 -mt-[90px] mb-4">
-                <View className="bg-white rounded-3xl p-6 shadow-xl shadow-gray-200 items-center">
-                    <View className="w-28 h-28 rounded-full bg-gray-100 p-1 mb-3 border-4 border-white shadow-sm -mt-20">
-                        {student.photo?.asset?.url ? (
-                            <Image
-                                source={{ uri: student.photo.asset.url }}
-                                className="w-full h-full rounded-full"
-                                resizeMode="cover"
-                            />
-                        ) : (
-                            <View className="w-full h-full rounded-full bg-gray-200 items-center justify-center">
-                                <User size={40} color={COLORS.gray} />
-                            </View>
-                        )}
-                    </View>
-
-                    <Text className="text-2xl font-bold text-gray-900 text-center">{student.fullName}</Text>
-
-                    <View className="flex-row mt-2 space-x-2">
-                        <View className="px-3 py-1 bg-emerald-50 rounded-lg flex-row items-center">
-                            <Hash size={12} color={COLORS.primary} className="mr-1" />
-                            <Text className="text-emerald-700 text-xs font-bold">GR: {student.grNumber}</Text>
-                        </View>
-                        <View className="px-3 py-1 bg-blue-50 rounded-lg flex-row items-center">
-                            <School size={12} color="#3B82F6" className="mr-1" />
-                            <Text className="text-blue-700 text-xs font-bold">{student.admissionFor}</Text>
-                        </View>
-                    </View>
-                </View>
-            </View>
-
-            {/* Custom Tabs */}
-            <View className="flex-row px-6 mb-4 z-0">
-                <TouchableOpacity
-                    onPress={() => changeTab('profile')}
-                    className={`flex-1 pb-3 border-b-2 items-center ${activeTab === 'profile' ? 'border-emerald-600' : 'border-gray-100'}`}
-                >
-                    <Text className={`${activeTab === 'profile' ? 'text-emerald-700 font-bold' : 'text-gray-400 font-medium'}`}>Profile Details</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                    onPress={() => changeTab('history')}
-                    className={`flex-1 pb-3 border-b-2 items-center ${activeTab === 'history' ? 'border-emerald-600' : 'border-gray-100'}`}
-                >
-                    <Text className={`${activeTab === 'history' ? 'text-emerald-700 font-bold' : 'text-gray-400 font-medium'}`}>Attendance History</Text>
-                </TouchableOpacity>
-            </View>
-
-            {/* Tab Content with Fade Animation */}
-            <Animated.View className="flex-1" style={{ opacity: fadeAnim }}>
-                {activeTab === 'profile' ? (
-                    <ScrollView
-                        className="flex-1"
-                        showsVerticalScrollIndicator={false}
-                        contentContainerStyle={{ paddingBottom: 40 }}
-                        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
-                    >
-                        <View className="px-6 pt-2">
+                {/* Tab Content with Fade Animation */}
+                <Animated.View className="px-6" style={{ opacity: fadeAnim }}>
+                    {activeTab === 'profile' ? (
+                        <View className="pt-2">
                             {/* Section: Academic Info */}
                             <View className="mb-6">
                                 <Text className="text-gray-800 font-bold text-lg mb-3">Academic Information</Text>
@@ -345,98 +348,84 @@ export default function StudentDetailScreen() {
                                 />
                             </View>
                         </View>
-                    </ScrollView>
-                ) : (
-                    <View className="flex-1 px-6">
-                        {loadingHistory ? (
-                            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
-                                <View className="flex-row justify-between mb-6 mt-2">
-                                    <SkeletonCard />
-                                    <SkeletonCard />
-                                    <SkeletonCard />
+                    ) : (
+                        <View className="flex-1">
+                            {loadingHistory ? (
+                                <View className="pt-2">
+                                    <View className="flex-row justify-between mb-6 mt-2">
+                                        <SkeletonCard />
+                                        <SkeletonCard />
+                                        <SkeletonCard />
+                                    </View>
+
+                                    <View className="h-6 w-40 bg-gray-200 rounded mb-4 opacity-50" />
+
+                                    <View className="mt-0">
+                                        <SkeletonHistoryItem />
+                                        <SkeletonHistoryItem />
+                                        <SkeletonHistoryItem />
+                                    </View>
                                 </View>
+                            ) : (
+                                <>
+                                    {/* Summary Stats */}
+                                    <View className="flex-row justify-between mb-6 mt-2">
+                                        <StatCard
+                                            label="Present"
+                                            value={stats.present}
+                                            color="bg-emerald-50"
+                                            icon={<CheckCircle2 size={24} color={COLORS.primary} />}
+                                        />
+                                        <StatCard
+                                            label="Absent"
+                                            value={stats.absent}
+                                            color="bg-red-50"
+                                            icon={<XCircle size={24} color="#EF4444" />}
+                                        />
+                                        <StatCard
+                                            label="Leaves"
+                                            value={stats.leave}
+                                            color="bg-amber-50"
+                                            icon={<AlertCircle size={24} color="#F59E0B" />}
+                                        />
+                                    </View>
 
-                                <View className="h-6 w-40 bg-gray-200 rounded mb-4 opacity-50" />
+                                    <Text className="text-lg font-bold text-gray-800 mb-4">Detailed Records</Text>
 
-                                <View className="mt-0">
-                                    <SkeletonHistoryItem />
-                                    <SkeletonHistoryItem />
-                                    <SkeletonHistoryItem />
-                                    <SkeletonHistoryItem />
-                                    <SkeletonHistoryItem />
-                                    <SkeletonHistoryItem />
-                                    <SkeletonHistoryItem />
-                                </View>
-                            </ScrollView>
-                        ) : (
-                            <>
-                                {/* Summary Stats */}
-                                <View className="flex-row justify-between mb-6 mt-2">
-                                    <StatCard
-                                        label="Present"
-                                        value={stats.present}
-                                        color="bg-emerald-50"
-                                        icon={<CheckCircle2 size={24} color={COLORS.primary} />}
-                                    />
-                                    <StatCard
-                                        label="Absent"
-                                        value={stats.absent}
-                                        color="bg-red-50"
-                                        icon={<XCircle size={24} color="#EF4444" />}
-                                    />
-                                    <StatCard
-                                        label="Leaves"
-                                        value={stats.leave}
-                                        color="bg-amber-50"
-                                        icon={<AlertCircle size={24} color="#F59E0B" />}
-                                    />
-                                </View>
-
-                                <Text className="text-lg font-bold text-gray-800 mb-4">Detailed Records</Text>
-
-                                <FlatList
-                                    data={history}
-                                    keyExtractor={(item, index) => item.id || index.toString()}
-                                    showsVerticalScrollIndicator={false}
-                                    contentContainerStyle={{ paddingBottom: 40 }}
-                                    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
-                                    initialNumToRender={10}
-                                    maxToRenderPerBatch={10}
-                                    windowSize={5}
-                                    removeClippedSubviews={true}
-                                    ListEmptyComponent={() => (
+                                    {history.length === 0 ? (
                                         <Text className="text-gray-400 text-center mt-10">No attendance records found.</Text>
-                                    )}
-                                    renderItem={({ item: record }) => (
-                                        <View className="flex-row items-center bg-gray-50 p-4 rounded-xl mb-3 border border-gray-100">
-                                            <View className={`w-2 h-10 rounded-full mr-4 ${record.status === 'present' ? 'bg-emerald-500' :
-                                                record.status === 'absent' ? 'bg-red-500' : 'bg-amber-500'
-                                                }`} />
-                                            <View className="flex-1">
-                                                <Text className="text-gray-800 font-bold text-base">
-                                                    {getFormattedDate(record)}
-                                                </Text>
-                                                <Text className="text-gray-400 text-xs text-medium">
-                                                    {record.status === 'present'
-                                                        ? `Checked in at ${getFormattedTime(record)}`
-                                                        : record.status === 'leave' ? `Reason: ${record.reason || 'N/A'}` : 'Absent'}
-                                                </Text>
+                                    ) : (
+                                        history.map((record, index) => (
+                                            <View key={record.id || index} className="flex-row items-center bg-gray-50 p-4 rounded-xl mb-3 border border-gray-100">
+                                                <View className={`w-2 h-10 rounded-full mr-4 ${record.status === 'present' ? 'bg-emerald-500' :
+                                                    record.status === 'absent' ? 'bg-red-500' : 'bg-amber-500'
+                                                    }`} />
+                                                <View className="flex-1">
+                                                    <Text className="text-gray-800 font-bold text-base">
+                                                        {getFormattedDate(record)}
+                                                    </Text>
+                                                    <Text className="text-gray-400 text-xs text-medium">
+                                                        {record.status === 'present'
+                                                            ? `Checked in at ${getFormattedTime(record)}`
+                                                            : record.status === 'leave' ? `Reason: ${record.reason || 'N/A'}` : 'Absent'}
+                                                    </Text>
+                                                </View>
+                                                <View className={`px-2 py-1 rounded text-xs ${record.status === 'present' ? 'bg-emerald-100' :
+                                                    record.status === 'absent' ? 'bg-red-100' : 'bg-amber-100'
+                                                    }`}>
+                                                    <Text className={`font-bold capitalize ${record.status === 'present' ? 'text-emerald-700' :
+                                                        record.status === 'absent' ? 'text-red-700' : 'text-amber-700'
+                                                        }`}>{record.status}</Text>
+                                                </View>
                                             </View>
-                                            <View className={`px-2 py-1 rounded text-xs ${record.status === 'present' ? 'bg-emerald-100' :
-                                                record.status === 'absent' ? 'bg-red-100' : 'bg-amber-100'
-                                                }`}>
-                                                <Text className={`font-bold capitalize ${record.status === 'present' ? 'text-emerald-700' :
-                                                    record.status === 'absent' ? 'text-red-700' : 'text-amber-700'
-                                                    }`}>{record.status}</Text>
-                                            </View>
-                                        </View>
+                                        ))
                                     )}
-                                />
-                            </>
-                        )}
-                    </View>
-                )}
-            </Animated.View>
+                                </>
+                            )}
+                        </View>
+                    )}
+                </Animated.View>
+            </ScrollView>
         </View>
     );
 }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, Modal, TextInput, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, Animated } from 'react-native';
+import { View, Text, TouchableOpacity, Modal, TextInput, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, Animated, RefreshControl } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 import { useNavigation } from '@react-navigation/native';
 import { ChevronLeft, Plus, Trash2, Calendar as CalendarIcon, Check } from 'lucide-react-native';
@@ -7,6 +7,9 @@ import { Swipeable } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
 import { COLORS } from '../theme/colors';
 import { HolidayService } from '../services/holiday.service';
+import { useAlert } from '../context/AlertContext';
+import { ALERT_TYPES } from '../components/CustomAlert';
+import { getLocalDateString } from '../lib/date.utils';
 
 export default function HolidaysScreen() {
     const navigation = useNavigation();
@@ -20,6 +23,7 @@ export default function HolidaysScreen() {
     const [holidayName, setHolidayName] = useState('');
     const [saving, setSaving] = useState(false);
     const [deletingDate, setDeletingDate] = useState(null);
+    const { showAlert } = useAlert();
 
     // Date Range State
     const [isRangeMode, setIsRangeMode] = useState(false);
@@ -92,20 +96,26 @@ export default function HolidaysScreen() {
         // Check if it's already a holiday
         if (holidays[date]) {
             // Confirm Delete
-            Alert.alert(
-                "Remove Holiday?",
-                `Do you want to remove "${holidays[date].name}"?`,
-                [
+            // Confirm Delete
+            showAlert({
+                title: "Remove Holiday?",
+                message: `Do you want to remove "${holidays[date].name}"?`,
+                type: ALERT_TYPES.WARNING,
+                buttons: [
                     { text: "Cancel", style: "cancel" },
                     { text: "Remove", style: "destructive", onPress: () => deleteHoliday(date) }
                 ]
-            );
+            });
         } else {
             // Add New
             // Check if Friday?
             const d = new Date(date);
             if (d.getDay() === 5) { // 0=Sun, 1=Mon... 5=Fri
-                Alert.alert("Weekly Off", "Friday is already a weekly holiday.");
+                showAlert({
+                    title: "Weekly Off",
+                    message: "Friday is already a weekly holiday.",
+                    type: ALERT_TYPES.INFO
+                });
                 return;
             }
 
@@ -134,7 +144,7 @@ export default function HolidaysScreen() {
         while (current <= end) {
             // Skip Fridays
             if (current.getDay() !== 5) {
-                datesToSave.push(current.toISOString().split('T')[0]);
+                datesToSave.push(getLocalDateString(current));
             }
             current.setDate(current.getDate() + 1);
         }
@@ -163,74 +173,86 @@ export default function HolidaysScreen() {
                 return updated;
             });
         } else {
-            Alert.alert("Error", "Failed to delete holiday.");
+            showAlert({
+                title: "Error",
+                message: "Failed to delete holiday.",
+                type: ALERT_TYPES.ERROR
+            });
         }
         setDeletingDate(null);
     };
 
     const handleDeletePress = (holiday) => {
-        Alert.alert(
-            "Delete Holiday?",
-            `Are you sure you want to delete "${holiday.name}"?`,
-            [
+        showAlert({
+            title: "Delete Holiday?",
+            message: `Are you sure you want to delete "${holiday.name}"?`,
+            type: ALERT_TYPES.WARNING,
+            buttons: [
                 { text: "Cancel", style: "cancel" },
                 { text: "Delete", style: "destructive", onPress: () => deleteHoliday(holiday.date) }
             ]
-        );
+        });
     };
 
     return (
         <View className="flex-1 bg-gray-50">
-            {/* Header */}
-            <View className="bg-white pt-16 pb-6 px-6 rounded-b-[40px] shadow-sm z-10">
-                <View className="flex-row items-center justify-between">
-                    <TouchableOpacity
-                        onPress={() => navigation.goBack()}
-                        className="p-2 bg-gray-50 rounded-full border border-gray-100"
-                    >
-                        <ChevronLeft color={COLORS.text} size={24} />
-                    </TouchableOpacity>
-                    <Text className="text-xl font-bold text-gray-800">Events & Holidays</Text>
-                    <View className="w-10" />
+            <ScrollView
+                className="flex-1 bg-gray-50"
+                contentContainerStyle={{ paddingBottom: 40 }}
+                refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchHolidays} colors={[COLORS.primary]} progressViewOffset={10} />}
+                showsVerticalScrollIndicator={false}
+            >
+                {/* Header */}
+                <View className="bg-white pt-16 pb-6 px-6 rounded-b-[40px] shadow-sm z-10 mb-6">
+                    <View className="flex-row items-center justify-between">
+                        <TouchableOpacity
+                            onPress={() => navigation.goBack()}
+                            className="p-2 bg-gray-50 rounded-full border border-gray-100"
+                        >
+                            <ChevronLeft color={COLORS.text} size={24} />
+                        </TouchableOpacity>
+                        <Text className="text-xl font-bold text-gray-800">Events & Holidays</Text>
+                        <View className="w-10" />
+                    </View>
                 </View>
-            </View>
 
-            <ScrollView className="flex-1 px-4 pt-6">
-                <View className="bg-white p-4 rounded-3xl shadow-sm mb-6">
-                    <Calendar
-                        // Basic
-                        current={new Date().toISOString().split('T')[0]}
-                        onDayPress={handleDayPress}
-                        markedDates={markedDates}
+                <View className="px-4">
+                    <View className="bg-white p-4 rounded-3xl shadow-sm mb-6">
+                        <Calendar
+                            // Basic
+                            current={getLocalDateString()}
+                            onDayPress={handleDayPress}
+                            markedDates={markedDates}
 
-                        // Theme
-                        theme={{
-                            backgroundColor: '#ffffff',
-                            calendarBackground: '#ffffff',
-                            textSectionTitleColor: '#b6c1cd',
-                            selectedDayBackgroundColor: COLORS.primary,
-                            selectedDayTextColor: '#ffffff',
-                            todayTextColor: COLORS.primary,
-                            dayTextColor: '#2d4150',
-                            textDisabledColor: '#d9e1e8',
-                            dotColor: '#00adf5',
-                            selectedDotColor: '#ffffff',
-                            arrowColor: COLORS.primary,
-                            disabledArrowColor: '#d9e1e8',
-                            monthTextColor: COLORS.text,
-                            indicatorColor: 'blue',
-                            textDayFontWeight: '600',
-                            textMonthFontWeight: 'bold',
-                            textDayHeaderFontWeight: '600',
-                            textDayFontSize: 14,
-                            textMonthFontSize: 16,
-                            textDayHeaderFontSize: 12
-                        }}
+                            // Theme
+                            theme={{
+                                backgroundColor: '#ffffff',
+                                calendarBackground: '#ffffff',
+                                textSectionTitleColor: '#b6c1cd',
+                                selectedDayBackgroundColor: COLORS.primary,
+                                selectedDayTextColor: '#ffffff',
+                                todayTextColor: COLORS.primary,
+                                dayTextColor: '#2d4150',
+                                textDisabledColor: '#d9e1e8',
+                                dotColor: '#00adf5',
+                                selectedDotColor: '#ffffff',
+                                arrowColor: COLORS.primary,
+                                disabledArrowColor: '#d9e1e8',
+                                monthTextColor: COLORS.text,
+                                indicatorColor: 'blue',
+                                textDayFontWeight: '600',
+                                textMonthFontWeight: 'bold',
+                                textDayHeaderFontWeight: '600',
+                                textDayFontSize: 14,
+                                textMonthFontSize: 16,
+                                textDayHeaderFontSize: 12
+                            }}
 
-                    // Friday Logic: Visual only here via dayComponent or custom style? 
-                    // Simplest: Use 'dayNamesShort' to ensure user sees Fri.
-                    // We will rely on built-in rendering but block action on Fridays (implemented in handleDayPress).
-                    />
+                        // Friday Logic: Visual only here via dayComponent or custom style? 
+                        // Simplest: Use 'dayNamesShort' to ensure user sees Fri.
+                        // We will rely on built-in rendering but block action on Fridays (implemented in handleDayPress).
+                        />
+                    </View>
                 </View>
 
                 {/* Legend / Info */}
@@ -315,68 +337,101 @@ export default function HolidaysScreen() {
                 visible={modalVisible}
                 onRequestClose={() => setModalVisible(false)}
             >
-                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} className="flex-1 justify-end bg-black/50">
-                    <View className="bg-white rounded-t-3xl p-6 pb-10">
-                        <View className="flex-row justify-between items-center mb-6">
-                            <Text className="text-xl font-bold text-gray-900">Add Holiday</Text>
-                            <TouchableOpacity onPress={() => setModalVisible(false)}>
-                                <Text className="text-gray-400 font-bold">Cancel</Text>
-                            </TouchableOpacity>
-                        </View>
-
-                        <View className="bg-gray-50 p-4 rounded-xl mb-4">
-                            <Text className="text-gray-500 text-xs font-bold uppercase mb-1">Start Date</Text>
-                            <Text className="text-gray-900 font-bold text-lg">{new Date(startDate).toDateString()}</Text>
-                        </View>
-
-                        {/* Range Toggle */}
-                        <TouchableOpacity
-                            className={`flex-row items-center justify-between p-4 rounded-xl mb-4 border ${isRangeMode ? 'bg-emerald-50 border-emerald-200' : 'bg-gray-50 border-gray-200'}`}
-                            onPress={() => setIsRangeMode(!isRangeMode)}
-                        >
-                            <Text className={`font-bold ${isRangeMode ? 'text-emerald-700' : 'text-gray-600'}`}>Multiple Days (Range)</Text>
-                            <View className={`w-6 h-6 rounded-full border-2 items-center justify-center ${isRangeMode ? 'bg-emerald-600 border-emerald-600' : 'border-gray-300'}`}>
-                                {isRangeMode && <Check size={14} color="white" />}
+                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+                    <View className="flex-1 justify-end bg-black/50">
+                        <View className="bg-white rounded-t-3xl p-6 pb-10">
+                            <View className="flex-row justify-between items-center mb-6">
+                                <Text className="text-xl font-bold text-gray-900">Add Holiday</Text>
+                                <TouchableOpacity onPress={() => setModalVisible(false)}>
+                                    <Text className="text-gray-400 font-bold">Cancel</Text>
+                                </TouchableOpacity>
                             </View>
-                        </TouchableOpacity>
 
-                        {/* End Date Picker (only if Range Mode) */}
-                        {isRangeMode && (
-                            <View className="bg-gray-50 p-4 rounded-xl mb-4">
-                                <Text className="text-gray-500 text-xs font-bold uppercase mb-1">End Date</Text>
+                            <ScrollView showsVerticalScrollIndicator={false}>
+                                <View className="bg-gray-50 p-4 rounded-xl mb-4">
+                                    <Text className="text-gray-500 text-xs font-bold uppercase mb-1">Start Date</Text>
+                                    <Text className="text-gray-900 font-bold text-lg">{new Date(startDate).toDateString()}</Text>
+                                </View>
+
+                                {/* Range Toggle */}
+                                <TouchableOpacity
+                                    className={`flex-row items-center justify-between p-4 rounded-xl mb-4 border ${isRangeMode ? 'bg-emerald-50 border-emerald-200' : 'bg-gray-50 border-gray-200'}`}
+                                    onPress={() => setIsRangeMode(!isRangeMode)}
+                                >
+                                    <Text className={`font-bold ${isRangeMode ? 'text-emerald-700' : 'text-gray-600'}`}>Multiple Days (Range)</Text>
+                                    <View className={`w-6 h-6 rounded-full border-2 items-center justify-center ${isRangeMode ? 'bg-emerald-600 border-emerald-600' : 'border-gray-300'}`}>
+                                        {isRangeMode && <Check size={14} color="white" />}
+                                    </View>
+                                </TouchableOpacity>
+
+                                {/* End Date Picker (Calendar) */}
+                                {isRangeMode && (
+                                    <View className="bg-gray-50 p-4 rounded-xl mb-4">
+                                        <Text className="text-gray-500 text-xs font-bold uppercase mb-3">Select End Date</Text>
+                                        <Calendar
+                                            current={startDate}
+                                            minDate={startDate}
+                                            onDayPress={(day) => setEndDate(day.dateString)}
+                                            markedDates={{
+                                                [startDate]: { selected: true, startingDay: true, color: COLORS.primary },
+                                                [endDate]: { selected: true, endingDay: true, color: COLORS.primary },
+                                                ...(endDate ? {
+                                                    [endDate]: { selected: true, color: COLORS.primary }
+                                                } : {})
+                                            }}
+                                            theme={{
+                                                calendarBackground: 'transparent',
+                                                textSectionTitleColor: '#b6c1cd',
+                                                selectedDayBackgroundColor: COLORS.primary,
+                                                selectedDayTextColor: '#ffffff',
+                                                todayTextColor: COLORS.primary,
+                                                dayTextColor: '#2d4150',
+                                                textDisabledColor: '#d9e1e8',
+                                                dotColor: '#00adf5',
+                                                selectedDotColor: '#ffffff',
+                                                arrowColor: COLORS.primary,
+                                                disabledArrowColor: '#d9e1e8',
+                                                monthTextColor: COLORS.text,
+                                                indicatorColor: 'blue',
+                                                textDayFontWeight: '600',
+                                                textMonthFontWeight: 'bold',
+                                                textDayHeaderFontWeight: '600',
+                                                textDayFontSize: 14,
+                                                textMonthFontSize: 16,
+                                                textDayHeaderFontSize: 12
+                                            }}
+                                        />
+                                        <Text className="text-gray-500 text-xs mt-3 font-medium text-center">
+                                            {endDate ? `Ending: ${new Date(endDate).toDateString()}` : 'Tap a date above'}
+                                        </Text>
+                                    </View>
+                                )}
+
+                                <Text className="text-gray-500 text-xs font-bold uppercase mb-2">Event Name</Text>
                                 <TextInput
-                                    className="text-gray-900 font-bold text-lg"
-                                    placeholder="YYYY-MM-DD"
-                                    value={endDate}
-                                    onChangeText={setEndDate}
+                                    className="bg-gray-50 p-4 rounded-xl text-lg font-medium text-gray-900 mb-6 border border-gray-200"
+                                    placeholder="e.g. Winter Vacation, Eid Holidays"
+                                    value={holidayName}
+                                    onChangeText={setHolidayName}
+                                    autoFocus={!isRangeMode} // Only autofocus if not picking dates
                                 />
-                                <Text className="text-gray-400 text-xs mt-1">Format: YYYY-MM-DD (e.g. 2024-12-31)</Text>
-                            </View>
-                        )}
 
-                        <Text className="text-gray-500 text-xs font-bold uppercase mb-2">Event Name</Text>
-                        <TextInput
-                            className="bg-gray-50 p-4 rounded-xl text-lg font-medium text-gray-900 mb-6 border border-gray-200"
-                            placeholder="e.g. Winter Vacation, Eid Holidays"
-                            value={holidayName}
-                            onChangeText={setHolidayName}
-                            autoFocus
-                        />
-
-                        <TouchableOpacity
-                            onPress={saveHoliday}
-                            disabled={saving}
-                            className="bg-emerald-600 p-4 rounded-2xl items-center flex-row justify-center"
-                        >
-                            {saving ? (
-                                <ActivityIndicator color="white" />
-                            ) : (
-                                <>
-                                    <Plus color="white" size={20} className="mr-2" />
-                                    <Text className="text-white font-bold text-lg">Save Event</Text>
-                                </>
-                            )}
-                        </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={saveHoliday}
+                                    disabled={saving}
+                                    className="bg-emerald-600 p-4 rounded-2xl items-center flex-row justify-center mb-6"
+                                >
+                                    {saving ? (
+                                        <ActivityIndicator color="white" />
+                                    ) : (
+                                        <>
+                                            <Plus color="white" size={20} className="mr-2" />
+                                            <Text className="text-white font-bold text-lg">Save Event</Text>
+                                        </>
+                                    )}
+                                </TouchableOpacity>
+                            </ScrollView>
+                        </View>
                     </View>
                 </KeyboardAvoidingView>
             </Modal>

@@ -21,7 +21,7 @@ export default function FloatingScannerButton() {
 const styles = StyleSheet.create({
     fab: {
         position: 'absolute',
-        bottom: 30,
+        bottom: 33,
         right: 25,
         backgroundColor: COLORS.primary,
         width: 65,

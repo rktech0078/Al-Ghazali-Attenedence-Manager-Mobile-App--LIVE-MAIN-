@@ -1,9 +1,11 @@
 import { signInWithEmailAndPassword, signOut, updateProfile } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
 import { doc, setDoc } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 
 const SESSION_KEY = 'session_expiry';
+const BIOMETRIC_CREDENTIALS_KEY = 'biometric_credentials';
 
 export const AuthService = {
     login: async (email, password, rememberMe = true) => {
@@ -76,5 +78,28 @@ export const AuthService = {
         } catch (error) {
             return false;
         }
+    },
+
+    // Biometric Helpers (Using SecureStore for security)
+    enableBiometric: async (email, password) => {
+        try {
+            const credentials = JSON.stringify({ email, password });
+            await SecureStore.setItemAsync(BIOMETRIC_CREDENTIALS_KEY, credentials);
+        } catch (error) {
+            console.error("Biometric Save Error", error);
+        }
+    },
+
+    getBiometricCredentials: async () => {
+        try {
+            const json = await SecureStore.getItemAsync(BIOMETRIC_CREDENTIALS_KEY);
+            return json ? JSON.parse(json) : null;
+        } catch (error) {
+            return null;
+        }
+    },
+
+    disableBiometric: async () => {
+        await SecureStore.deleteItemAsync(BIOMETRIC_CREDENTIALS_KEY);
     }
 };
